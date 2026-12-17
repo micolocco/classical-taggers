@@ -233,12 +233,15 @@ def testing_pipeline(test_df, BID, target_path, tagger, features, config,
     
     pyTrain.plot_ROC(tagger=tagger, val_df=test_df[test_df['selected'] == 1], target_path =target_path)
     pyTrain.plot_mistag(tagger=tagger, df=test_df[test_df['selected'] == 1], target_path=target_path, type = 'Test', BID = BID)
+    pyTrain.plot_mistag(tagger=tagger, df=test_df[test_df['selected'] == 1], target_path=target_path, type = 'Test', BID = BID, normalize=False, fileLabel = 'Not_Normalized_')
 
 
     test_df.loc[test_df.selected == 0, f"{tagger}_TagDec"] = 0  # classic
     test_df.loc[test_df.selected == 0, f"{tagger}_Eta"] = 0.5  # classic
 
-    pyTrain.plot_tagDec(tagger =tagger, df_TagParticles=test_df.sort_values(by = ["selected",f"{tagger}_Eta"] , ascending = [False,True]).groupby("event_entry").first(), plot_name=f'{target_path}/Not_Normalized_TagDec.pdf')
+    pyTrain.plot_tagDec(tagger =tagger, df_TagParticles=test_df.sort_values(by = ["selected",f"{tagger}_Eta"] , ascending = [False,True]).groupby("event_entry").first(), plot_name=f'{target_path}/Not_Normalized_TagDec.pdf', normalize=False)
+    pyTrain.plot_tagDec(tagger =tagger, df_TagParticles=test_df.sort_values(by = ["selected",f"{tagger}_Eta"] , ascending = [False,True]).groupby("event_entry").first(), plot_name=f'{target_path}/Normalized_TagDec.pdf', normalize=True)
+
     if data_type == 'Data':
         test_df['signal_weights'] = sweights
 
@@ -322,8 +325,6 @@ if __name__ == '__main__':
     else:
         vars = vars + ['B_TRUEID']
     print(vars, flush = True)
-
-
 
 
     #Reading Data from files

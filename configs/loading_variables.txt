@@ -47,7 +47,6 @@ B_Tr_T_OWNPV_X
 B_Tr_T_OWNPV_Y
 B_Tr_T_OWNPV_Z
 B_Tr_T_Phi
-B_Tr_T_M
 B_Tr_T_CHI2DOF
 B_Tr_T_GHOSTPROB
 B_Tr_T_PX
@@ -71,16 +70,4 @@ B_Tr_T_MC_GD_MOTHER_ID
 B_Tr_T_MC_GD_MOTHER_KEY
 B_Tr_T_MC_GD_GD_MOTHER_ID
 B_Tr_T_MC_GD_GD_MOTHER_KEY
-B_Run2_SSPion_Dec
-B_Run2_SSPion_Omega
-B_Run2_SSKaon_Dec
-B_Run2_SSKaon_Omega
-B_Run2_SSProton_Dec
-B_Run2_SSProton_Omega
-B_Run2_OSKaon_Dec
-B_Run2_OSKaon_Omega
-B_Run2_OSElectron_Dec
-B_Run2_OSElectron_Omega
-B_Run2_OSMuon_Dec
-B_Run2_OSMuon_Omega
 B_Tr_T_IPBVTX

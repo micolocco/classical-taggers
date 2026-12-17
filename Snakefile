@@ -46,17 +46,19 @@ all_taggers = list(all_taggers)
 
 def get_raw_paths(decay, ID, data_type):
     if data_type == 'MC':
-        end_path = f'withUT_MC_2024/1_raw/{decay}/{ID}.root'
-        return join(MC, end_path)
+        prepath = join(MC, decay, 'v2_taggers/magdown')
     elif data_type == 'Data':
-        return join(data, f'{ID[:8]}/{ID[9:13]}' + f'/{ID}.root')
+        decay_cat = 'b2oc' if decay == 'Bs2DsPi' else 'b2cc'
+        prepath = join(data, decay_cat, 'magdown')
     else:
         raise RuntimeError(f"data type is {data_type} instead of MC or Data. Somethings broken")
+
+    return join(prepath, f'{ID}.root')
 
 #Raw Data Files
 raw_data = {}
 for decay in taggers_conf.keys():
-    first_file = '00266999_00000001_1.data24' if decay != 'Bs2DsPi' else '00267010_00000001_1.data24'
+    first_file = '00420478_00000001_1.data24' if decay != 'Bs2DsPi' else '00420172_00000001_1.data24'
 
     base_path = join(dirname(get_raw_paths(decay, first_file, 'Data')) , '*.root')
     files = glob.glob(base_path)
@@ -81,17 +83,19 @@ feat_added_data = {key: [join(out, 'Data/NTuples/1_added_features', key, os.path
 
 combined_data = {}
 for decay, path_list in feat_added_data.items():
-    if decay == 'Bs2DsPi':
-        combined_data.update({decay: path_list})
-    else:
-        path = os.path.dirname(path_list[0])
-        combined_data.update({decay: [join(path, f'combined/samples_{i}.root') for i in range(combined_df_n_splits[decay])]})
+    combined_data.update({decay: path_list})
+
+    # if decay == 'Bs2DsPi':
+    #     combined_data.update({decay: path_list})
+    # else:
+    #     path = os.path.dirname(path_list[0])
+    #     combined_data.update({decay: [join(path, f'combined/samples_{i}.root') for i in range(combined_df_n_splits[decay])]})
 
 train_split_data = {}
 for decay, path_list in combined_data.items():
     replace_string = f'1_added_features/{decay}'
-    if decay != 'Bs2DsPi':
-        replace_string += '/combined'
+    # if decay != 'Bs2DsPi':
+    #     replace_string += '/combined'
 
     train_split_data.update({decay: [f.replace(replace_string, f'2_split/{decay}').replace(decay, f'{decay}/train') for f in path_list]})
 
@@ -197,9 +201,81 @@ wildcard_constraints:
 
 rule all:
     input:
+        #Bs2DsPi
+        # MC   trained Taggers v1Tree
+        expand('/ceph/users/togasa/FlavourTagging/MC/savedModels/Bs2DsPi/{tagger}/allBKGCAT_notSamePV_noOSP_SSK_balanced/union_PROBNN/12/lr{lr}_bs8192_nL{nl}_nN{nn}{BN}/testing/MC/logit/taggingInfo_logit.json', 
+                tagger=['SSKaon', 'OSKaon', 'OSMuon', 'OSElectron'], lr=[0.0001, 0.001], nl=[6, 8], nn=[32, 64, 128], BN = ['', '_BN']), 
+        expand('/ceph/users/togasa/FlavourTagging/MC/savedModels/Bd2JpsiKst/{tagger}/allBKGCAT_notSamePV_noOSP_SSK_balanced/union_PROBNN/12/lr{lr}_bs8192_nL{nl}_nN{nn}{BN}/testing/MC/logit/taggingInfo_logit.json', 
+                tagger=['SSPion', 'SSProton', 'OSKaon', 'OSMuon', 'OSElectron'], lr=[0.0001, 0.001], nl=[6, 8], nn=[32, 64, 128], BN = ['', '_BN']), 
+        expand('/ceph/users/togasa/FlavourTagging/MC/savedModels/Bu2JpsiK/{tagger}/allBKGCAT_notSamePV_noOSP_SSK_balanced/union_PROBNN/12/lr{lr}_bs8192_nL{nl}_nN{nn}{BN}/testing/MC/logit/taggingInfo_logit.json', 
+                tagger=['OSKaon', 'OSMuon', 'OSElectron'], lr=[0.0001, 0.001], nl=[6, 8], nn=[32, 64, 128], BN = ['', '_BN']), 
 
+        # MC   trained Taggers v2Tree
+        expand('/ceph/users/togasa/FlavourTagging/MC/savedModels/Bs2DsPi/{tagger}/v1_2StageSS_newFeatures_balanced/union_PROBNN/12/lr{lr}_bs8192_nL{nl}_nN{nn}{BN}/testing/MC/logit/taggingInfo_logit.json', 
+                tagger=['SSKaon', 'OSKaon', 'OSMuon', 'OSElectron'], lr=[0.0001, 0.001], nl=[6, 8], nn=[32, 64, 128], BN = ['', '_BN']), 
+        expand('/ceph/users/togasa/FlavourTagging/MC/savedModels/Bd2JpsiKst/{tagger}/v1_2StageSS_newFeatures_balanced/union_PROBNN/12/lr{lr}_bs8192_nL{nl}_nN{nn}{BN}/testing/MC/logit/taggingInfo_logit.json', 
+                tagger=['SSPion', 'SSProton', 'OSKaon', 'OSMuon', 'OSElectron'], lr=[0.0001, 0.001], nl=[6, 8], nn=[32, 64, 128], BN = ['', '_BN']), 
+        expand('/ceph/users/togasa/FlavourTagging/MC/savedModels/Bu2JpsiK/{tagger}/v1_2StageSS_newFeatures_balanced/union_PROBNN/12/lr{lr}_bs8192_nL{nl}_nN{nn}{BN}/testing/MC/logit/taggingInfo_logit.json', 
+                tagger=['OSKaon', 'OSMuon', 'OSElectron'], lr=[0.0001, 0.001], nl=[6, 8], nn=[32, 64, 128], BN = ['', '_BN']), 
+
+        # MC   trained Taggers TruthTree
+        expand('/ceph/users/togasa/FlavourTagging/MC/savedModels/Bs2DsPi/{tagger}/Truth_selection/union_PROBNN/12/lr{lr}_bs8192_nL{nl}_nN{nn}{BN}/testing/MC/logit/taggingInfo_logit.json', 
+                tagger=['SSKaon', 'OSKaon', 'OSMuon', 'OSElectron'], lr=[0.0001, 0.001], nl=[6, 8], nn=[32, 64, 128], BN = ['', '_BN']), 
+        expand('/ceph/users/togasa/FlavourTagging/MC/savedModels/Bd2JpsiKst/{tagger}/Truth_selection/union_PROBNN/12/lr{lr}_bs8192_nL{nl}_nN{nn}{BN}/testing/MC/logit/taggingInfo_logit.json', 
+                tagger=['SSPion', 'SSProton', 'OSKaon', 'OSMuon', 'OSElectron'], lr=[0.0001, 0.001], nl=[6, 8], nn=[32, 64, 128], BN = ['', '_BN']), 
+        expand('/ceph/users/togasa/FlavourTagging/MC/savedModels/Bu2JpsiK/{tagger}/Truth_selection/union_PROBNN/12/lr{lr}_bs8192_nL{nl}_nN{nn}{BN}/testing/MC/logit/taggingInfo_logit.json', 
+                tagger=['OSKaon', 'OSMuon', 'OSElectron'], lr=[0.0001, 0.001], nl=[6, 8], nn=[32, 64, 128], BN = ['', '_BN']), 
+
+
+
+        # join(out, 'comparisons/eta_momentum_diff/Data/Bd2JpsiKst/v1_2StageSS_newFeatures_balanced/union_PROBNN/trained_Data/OSKaon/plot.pdf'),
+        # join(out, 'comparisons/eta_momentum_diff/Data/Bs2DsPi/v1_2StageSS_newFeatures_balanced/union_PROBNN/trained_Data/OSKaon/plot.pdf'),
+        # join(out, 'comparisons/eta_momentum_diff/Data/Bd2JpsiKst/v1_2StageSS_newFeatures_balanced/union_PROBNN/trained_MC/OSKaon/plot.pdf'),
+        # join(out, 'comparisons/eta_momentum_diff/Data/Bs2DsPi/v1_2StageSS_newFeatures_balanced/union_PROBNN/trained_MC/OSKaon/plot.pdf'),
+
+        # [p.replace('trained_on', 'trained_Data').replace('cut_name', 'v1_2StageSS_newFeatures_balanced').replace('features', 'union_PROBNN') for p in tagged_data['Bd2JpsiKst']['OSKaon']],
+        # [p.replace('trained_on', 'trained_Data').replace('cut_name', 'v1_2StageSS_newFeatures_balanced').replace('features', 'union_PROBNN') for p in tagged_data['Bs2DsPi']['OSKaon']],
+        # [p.replace('trained_on', 'trained_MC').replace('cut_name', 'v1_2StageSS_newFeatures_balanced').replace('features', 'union_PROBNN') for p in tagged_data['Bd2JpsiKst']['OSKaon']],
+        # [p.replace('trained_on', 'trained_MC').replace('cut_name', 'v1_2StageSS_newFeatures_balanced').replace('features', 'union_PROBNN') for p in tagged_data['Bs2DsPi']['OSKaon']],
+
+        # '/ceph/users/togasa/FlavourTagging/Data/NTuples/6_tagged/Bd2JpsiKst/OSKaon/v1_2StageSS_newFeatures_balanced/union_PROBNN/trained_Data/00420472_00000053_1.data24.root'
+
+        # '/ceph/users/togasa/FlavourTagging/Data/mass_fit/Bd2JpsiKst/test/weights_selected.root',
+        # '/ceph/users/togasa/FlavourTagging/Data/mass_fit/Bd2JpsiKst/train/weights_selected.root',
+        # '/ceph/users/togasa/FlavourTagging/Data/mass_fit/Bd2JpsiKst/validation/weights_selected.root',
+
+        # '/ceph/users/togasa/FlavourTagging/Data/mass_fit/Bu2JpsiK/test/weights_selected.root',
+        # '/ceph/users/togasa/FlavourTagging/Data/mass_fit/Bu2JpsiK/train/weights_selected.root',
+        # '/ceph/users/togasa/FlavourTagging/Data/mass_fit/Bu2JpsiK/validation/weights_selected.root',
+
+        # '/ceph/users/togasa/FlavourTagging/Data/mass_fit/Bs2DsPi/test/weights_selected.root',
+        # '/ceph/users/togasa/FlavourTagging/Data/mass_fit/Bs2DsPi/validation/weights_selected.root',
+
+
+        # '/ceph/users/togasa/FlavourTagging/Data/mass_fit/Bd2JpsiKst/test/weights_non_selected.root',
+        # '/ceph/users/togasa/FlavourTagging/Data/mass_fit/Bd2JpsiKst/train/weights_non_selected.root',
+        # '/ceph/users/togasa/FlavourTagging/Data/mass_fit/Bd2JpsiKst/validation/weights_non_selected.root',
+
+        # '/ceph/users/togasa/FlavourTagging/Data/mass_fit/Bu2JpsiK/test/weights_non_selected.root',
+        # '/ceph/users/togasa/FlavourTagging/Data/mass_fit/Bu2JpsiK/train/weights_non_selected.root',
+        # '/ceph/users/togasa/FlavourTagging/Data/mass_fit/Bu2JpsiK/validation/weights_non_selected.root',
+
+        # '/ceph/users/togasa/FlavourTagging/Data/mass_fit/Bs2DsPi/test/weights_non_selected.root',
+        # '/ceph/users/togasa/FlavourTagging/Data/mass_fit/Bs2DsPi/train/weights_non_selected.root',
+        # '/ceph/users/togasa/FlavourTagging/Data/mass_fit/Bs2DsPi/validation/weights_non_selected.root',
+
+
+        # '/ceph/users/togasa/FlavourTagging/Data/NTuples/1_added_features/Bs2DsPi/00420478_00000174_1.data24.root',
+        # '/ceph/users/togasa/FlavourTagging/Data/NTuples/1_added_features/Bu2JpsiK/00420472_00000001_1.data24.root',
+        # '/ceph/users/togasa/FlavourTagging/Data/NTuples/1_added_features/Bd2JpsiKst/00420472_00000001_1.data24.root',
+
+        # '/ceph/users/togasa/FlavourTagging/MC/NTuples/1_added_features/Bs2DsPi/00397414_00000001_1.mc.root',
+        # '/ceph/users/togasa/FlavourTagging/MC/NTuples/1_added_features/Bu2JpsiK/00397405_00000001_1.mc.root',
+        # '/ceph/users/togasa/FlavourTagging/MC/NTuples/1_added_features/Bd2JpsiKst/00397399_00000001_1.mc.root',
 
         
+
+
         # '/ceph/users/togasa/FlavourTagging/comparisons/eta_momentum_diff/MC/Bu2JpsiK/v1_2StageSS_newFeatures_balanced/union_PROBNN/trained_Data/OSKaon/plot.pdf',
         # '/ceph/users/togasa/FlavourTagging/comparisons/eta_momentum_diff/MC/Bu2JpsiK/v1_2StageSS_newFeatures_balanced/union_PROBNN/trained_Data/OSMuon/plot.pdf',
         # '/ceph/users/togasa/FlavourTagging/comparisons/eta_momentum_diff/MC/Bu2JpsiK/v1_2StageSS_newFeatures_balanced/union_PROBNN/trained_Data/OSElectron/plot.pdf',
@@ -242,19 +318,6 @@ rule all:
         # '/ceph/users/togasa/FlavourTagging/comparisons/eta_momentum_diff/Data/Bs2DsPi/v1_2StageSS_newFeatures_balanced/union_PROBNN/trained_MC/OSKaon/plot.pdf',
         # '/ceph/users/togasa/FlavourTagging/comparisons/eta_momentum_diff/Data/Bs2DsPi/v1_2StageSS_newFeatures_balanced/union_PROBNN/trained_MC/OSMuon/plot.pdf',
         # '/ceph/users/togasa/FlavourTagging/comparisons/eta_momentum_diff/Data/Bs2DsPi/v1_2StageSS_newFeatures_balanced/union_PROBNN/trained_MC/OSElectron/plot.pdf',
-
-
-
-
-
-        # feat_added_data['Bu2JpsiK'],
-        # feat_added_data['Bd2JpsiKst'],
-        # feat_added_data['Bs2DsPi'],
-
-        # feat_added_mc['Bu2JpsiK'],
-        # feat_added_mc['Bd2JpsiKst'],
-        # feat_added_mc['Bs2DsPi'],
-
 
 
 
@@ -824,9 +887,9 @@ rule add_features:
         join(out, '{data_type}/NTuples/1_added_features/{decay}/.{ID}.log')
     resources:
         max_retries=0,
-        request_memory = 10_000,
-        mem = 10_000,
-        MaxRunHours = add_features_hours, # Bs2DsPi is a bit bigger so give it more time
+        request_memory = 20_000,
+        mem = 20_000,
+        MaxRunHours = 4, #add_features_hours, # Bs2DsPi is a bit bigger so give it more time
     run:
         tree = find_tree_name(wildcards.decay)
        
@@ -855,8 +918,8 @@ rule combine_small_files:
         join(out, 'Data/NTuples/1_added_features/{decay}/combined/samples_{ID}.log'),
     resources:
         max_retries=0,
-        request_memory = 70_000,
-        mem = 70_000,
+        request_memory = 95_000,
+        mem = 95_000,
         MaxRunHours = 4, # medium queue to avoid memory issues
     run:
         path = os.path.dirname(output[0])
@@ -887,11 +950,13 @@ def get_to_split(wildcards):
     if wildcards.corrected != '' and wildcards.data_type == 'Data':
         raise ValueError('Corrections are only applicable for MC')
 
-    if wildcards.data_type == 'MC' or wildcards.decay == 'Bs2DsPi': 
-        #Skipp combining for MC as its not needed and Bs2DsPi as the files are too big
-        return join(out, f'{wildcards.data_type}/NTuples/1_added_features/{wildcards.decay}/{wildcards.corrected}{wildcards.ID}.root')
-    else:
-        return join(out, f'Data/NTuples/1_added_features/{wildcards.decay}/combined/{wildcards.ID}.root'),
+    return join(out, f'{wildcards.data_type}/NTuples/1_added_features/{wildcards.decay}/{wildcards.corrected}{wildcards.ID}.root')
+
+    # if wildcards.data_type == 'MC' or wildcards.decay == 'Bs2DsPi': 
+    #     #Skipp combining for MC as its not needed and Bs2DsPi as the files are too big
+    #     return join(out, f'{wildcards.data_type}/NTuples/1_added_features/{wildcards.decay}/{wildcards.corrected}{wildcards.ID}.root')
+    # else:
+    #     return join(out, f'Data/NTuples/1_added_features/{wildcards.decay}/combined/{wildcards.ID}.root'),
         
 
 rule split_sample:
@@ -917,7 +982,7 @@ rule split_sample:
         treename = '"DecayTree;1"' 
         
         cmd = [
-            'python', input.script,
+            'python -u', input.script,
             '--to_split {input.to_split}',
             '--target_path', out_path,
             '--config {input.hyper_int}',
@@ -929,6 +994,8 @@ rule split_sample:
         shell(' '.join(cmd))
 
 def get_obs_name(decay):
+    return 'B_M' # looking into it for now, may need the proper constrained masses after all
+
     if decay == 'Bu2JpsiK':
         return 'B_DTF_PV_Jpsi_MASS'
     elif decay == 'Bd2JpsiKst':
@@ -1044,8 +1111,8 @@ rule train_DT:
         data = get_DT_input_paths(),
         settings = join(repo, 'DT_arguments/{cut_name}.txt'),
     output:
-        model =        join(out, "MC/DT_outputs/{cut_name}/decision_tree_model.txt")
-        # cuts  = expand(join(out, "MC/DT_outputs/{{cut_name}}/cuts/{tagger}.txt"), tagger=all_taggers), TODO recomment in
+        model =        join(out, "MC/DT_outputs/{cut_name}/decision_tree_model.txt"),
+        cuts  = expand(join(out, "MC/DT_outputs/{{cut_name}}/cuts/{tagger}.txt"), tagger=all_taggers)
     log:               join(out, "MC/DT_outputs/{cut_name}/tree_schema.log")
     resources:
         request_memory = 150_000, # Specify memory requirement in megabytes
@@ -1083,12 +1150,21 @@ rule train_DT:
         shell(' '.join(cmd))
 
 
+def get_cut_file(wildcards):
+    cut_file = join(repo, f'cuts/{wildcards.decay}/{wildcards.tagger}/{wildcards.cut_name}.txt')
+
+    if not os.path.exists(cut_file):
+        cut_file = join(out, f'MC/DT_outputs/{wildcards.cut_name}/cuts/{wildcards.tagger}.txt')
+
+    return cut_file
+
 
 rule add_track_selection:
     input:
         script = join(repo, 'scripts/preSelections.py'),
         to_select = lambda wildcards : join(out, '{data_type}/NTuples/2_split/{decay}{binning}/' + f'{"pidcorr/" if wildcards.features == "union_PROBNN_pidcorr" else ""}' + '{partition}/{ID}.root') if (wildcards.data_type == 'MC' and wildcards.binning == '') or wildcards.selection != ''
                                   else join(out, '{data_type}/NTuples/3_event_selected/{decay}{binning}/{partition}/{ID}.root'),
+        cut_file = get_cut_file,
     output: join(out, '{data_type}/NTuples/4_track_selected/{decay}{binning}{selection}/{tagger}/{cut_name}/{features}/{partition}/{ID}.root'),
     log:    join(out, '{data_type}/NTuples/4_track_selected/{decay}{binning}{selection}/{tagger}/{cut_name}/{features}/{partition}/.{ID}.log')
     resources:
@@ -1098,10 +1174,6 @@ rule add_track_selection:
         MaxRunHours = 1, # short queue
     run:
         BKG0 = '--BKG0' if wildcards.data_type == 'MC' else ''
-        cut_file = join(repo, 'cuts/{wildcards.decay}/{wildcards.tagger}/{wildcards.cut_name}.txt')
-
-        if not os.path.exists(cut_file):
-            cut_file = join(out, 'MC/DT_outputs/{wildcards.cut_name}/cuts/{wildcards.tagger}.txt')
 
         if kernel_available():
             to_select = path_to_kernel(input.to_select)
@@ -1113,7 +1185,7 @@ rule add_track_selection:
             '--to_select', to_select,
             '--output {output}',
             # '--treename', tree,
-            '--cut_file', cut_file,
+            '--cut_file', input.cut_file,
             '--tagger {wildcards.tagger}',
             '--features {wildcards.features}',
             '--evtType {wildcards.decay}',
@@ -1264,8 +1336,8 @@ rule train_tagger_MC:
     priority: -1, # Lower priority for tagger training so all prior steps are executed first
     resources:
         max_retries=5,
-        request_memory = 30_000, # Specify memory requirement in megabytes 
-        mem = 30_000,
+        request_memory = 128_000, # Specify memory requirement in megabytes 
+        mem = 128_000,
         MaxRunHours = 36, 
     threads:
         4,
@@ -1320,8 +1392,8 @@ rule train_tagger_data:
     priority: -1, # Lower priority for tagger training so all prior steps are executed first
     resources:
         max_retries=5,
-        request_memory = 40_000, # Specify memory requirement in megabytes 
-        mem = 40_000,
+        request_memory = 60_000, # Specify memory requirement in megabytes 
+        mem = 60_000,
         MaxRunHours = 36, # long queue
     threads:
         8,
@@ -1761,9 +1833,103 @@ rule combine_tagger:
         print(' '.join(cmd))
         shell(' '.join(cmd))
 
+def get_calibrations_v1_tuples(wildcards):
+    calibrations = get_calibrations_for_combination(wildcards)
+    
+    result = []
+    for calibration in calibrations:
+        result.append(calibration.replace(out, join(out, 'v1_tuples/')))
+    return result
+
+def get_tagger_placeholder_v1_tuples(wildcards):
+    # Run3v0 tagging information is stored in every tuple, so the Run3v1 tuples are used for it
+    model_types = 'Run3v1' if wildcards.model_types == 'Run3v0' else wildcards.model_types
+    return join(out, f'v1_tuples/{wildcards.data_type}/NTuples/6_tagged/{wildcards.decay}/tagger_placeholder/{wildcards.cut_name}/{wildcards.features}/{model_types}')
+
+def get_tagged_paths_v1_tuples(wildcards):
+    # The v1 tuples are already tagged and have no producing rule, so the existing files are globbed
+    tagger_placeholder_path = get_tagger_placeholder_v1_tuples(wildcards)
+    model_types = tagger_placeholder_path.split('/')[-1]
+
+    all_paths = []
+    for tagger in get_taggers_from_combination(wildcards.combinationName):
+        model_type_to_use = model_types
+        if tagger == 'SSKaon' and 'Run3v' not in model_types:
+            model_type_to_use = 'trained_MC'
+            if model_types.endswith('BN'):
+                model_type_to_use += '_BN'
+
+        tagger_path = join(dirname(tagger_placeholder_path).replace('tagger_placeholder', tagger), model_type_to_use)
+        paths = sorted(glob.glob(join(tagger_path, '*.root')))
+        if len(paths) == 0:
+            raise ValueError(f'No tagged v1 tuples found in {tagger_path}')
+        all_paths += paths
+
+    return all_paths
+
+
+rule bootstrap_combination:
+    input:
+        script = join(repo, 'scripts/bootstrap_callibration/bootstrap_combine_tagger.py'),
+
+        calibration = get_calibrations_v1_tuples,
+    output:
+        pdf=              join(out, 'v1_tuples/{data_type}/savedModels/{decay}{selection}/combinations/Run3/{model_types}/{cut_name}/{features}/{combinationName}/bootstrap/bootstrap_results.csv'),
+    log:                  join(out, 'v1_tuples/{data_type}/savedModels/{decay}{selection}/combinations/Run3/{model_types}/{cut_name}/{features}/{combinationName}/bootstrap/log.log')
+    threads: 12
+    resources:
+        max_retries=0,
+        request_memory = 50_000, 
+        mem = 50_000,
+        MaxRunHours = 72,
+    run:
+        out_path = os.path.dirname(output.pdf)
+
+        # Get the first tagged file and replace the tagger part with a placeholder to construct the path to the calibration files
+        tagger_placeholder_path = join(out, f'v1_tuples/{wildcards.data_type}/NTuples/6_tagged/{wildcards.decay}/tagger_placeholder/{wildcards.cut_name}/{wildcards.features}/{wildcards.model_types}')
+
+        if wildcards.model_types == 'Run3v0':
+            tagger_placeholder_path = tagger_placeholder_path.replace('Run3v0', 'Run3v1')
+
+        print(f"out path: {out}")
+
+        print(f"Tagger placeholder path: {tagger_placeholder_path}")
+
+        if wildcards.model_types == 'Run3v0':
+            run = 'Run2'
+        else:
+            run = 'Run3'
+
+        # Run3v1 also combines Run3v0 on the same bootstrap samples for the correlations between both
+        compare = '--compare_run Run2' if wildcards.model_types == 'Run3v1' else ''
+
+        cmd = [
+            'python', input.script,
+            '--tagger', ' '.join(get_taggers_from_combination(wildcards.combinationName)),
+            # f'--tagged_prePath {tagged_prePath}',
+            '--combinationName {wildcards.combinationName}',
+            '--decayType {wildcards.decay}',
+            f'--input_files {tagger_placeholder_path}',
+            f'--model_type {wildcards.model_types}',
+            f'--outputPath {out_path}',
+            '--features {wildcards.features}',
+            '--cut {wildcards.cut_name}',
+            '--data_type {wildcards.data_type}',
+            # '--trained_on {wildcards.data_type_or_adapted}',
+            '--calibrations', ' '.join(input.calibration),
+            '--run', run,
+            '--n_bootstrap 10000',
+            f'--threads {threads}',
+            compare,
+            '&> {log}',
+        ]
+        print(' '.join(cmd))
+        shell(' '.join(cmd))
+
 def tagged_path_one_tagger(wildcards):
     wildcards.combinationName = wildcards.tagger
     return get_tagged_paths(wildcards)
+    # return get_tagged_paths_v1_tuples(wildcards)
 
 
 # A rule that makes a plot showing the relation between the predicted mistag and the minimal distance of the tracks 
@@ -1798,6 +1964,48 @@ rule eta_momentum_diff:
 
 
 
+# Temporary rule: combines taggers using the tuples, models and calibrations from the old tuples in v1_tuples/
+rule combine_tagger_v1_tuples:
+    input:
+        script = join(repo, 'scripts/combineTagger.py'),
+        tagged = get_tagged_paths_v1_tuples,
+
+        calibration = get_calibrations_v1_tuples,
+    output:
+        pdf=              join(out, 'v1_tuples/{data_type}/savedModels/{decay}{selection}/combinations/Run3/{model_types}/{cut_name}/{features}/{combinationName}/{combinationName}_Calibration.pdf'),
+        all_tagged_data = join(out, 'v1_tuples/{data_type}/savedModels/{decay}{selection}/combinations/Run3/{model_types}/{cut_name}/{features}/{combinationName}/combined_tagged.root'),
+    log:                  join(out, 'v1_tuples/{data_type}/savedModels/{decay}{selection}/combinations/Run3/{model_types}/{cut_name}/{features}/{combinationName}/{combinationName}_log.log')
+    resources:
+        max_retries=0,
+        request_memory = 40_000,
+        mem = 40_000,
+        MaxRunHours = 4,
+    run:
+        out_path = os.path.dirname(output.pdf)
+        tagger_placeholder_path = get_tagger_placeholder_v1_tuples(wildcards)
+
+        if wildcards.model_types == 'Run3v0':
+            run = 'Run2'
+        else:
+            run = 'Run3'
+
+        cmd = [
+            'python', input.script,
+            '--tagger', ' '.join(get_taggers_from_combination(wildcards.combinationName)),
+            '--combinationName {wildcards.combinationName}',
+            '--decayType {wildcards.decay}',
+            f'--input_files {tagger_placeholder_path}',
+            f'--model_type {wildcards.model_types}',
+            f'--outputPath {out_path}',
+            '--features {wildcards.features}',
+            '--cut {wildcards.cut_name}',
+            '--data_type {wildcards.data_type}',
+            '--calibrations', ' '.join(input.calibration),
+            '--run', run,
+            '&> {log}',
+        ]
+        print(' '.join(cmd))
+        shell(' '.join(cmd))
 
 
 

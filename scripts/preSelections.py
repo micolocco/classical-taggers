@@ -29,11 +29,14 @@ def extract_selection_var(cut_file):
 
 
     
-def apply_preSelections(notSelected_rootPath, cut_file, treename, loading_variables, BKG0, data_type, evtType):
+def apply_preSelections(notSelected_rootPath, cut_file, treename, loading_variables, BKG0, data_type, evtType, df = None):
     print(f"Applying pre-selections on sample: {notSelected_rootPath}")
-    with uproot.open("{}".format(notSelected_rootPath)) as f:
-        df = f[treename].arrays(loading_variables, library="pd")
+    if df is None:
+        with uproot.open(notSelected_rootPath) as f:
+            df = f[treename].arrays(loading_variables, library="pd")
     cuts = np.genfromtxt(f"{cut_file}", dtype = str, delimiter=",")
+
+    print(df.columns.tolist())
 
     print(cuts)
     if cuts.size > 1:
@@ -60,20 +63,6 @@ def apply_preSelections(notSelected_rootPath, cut_file, treename, loading_variab
     df.selected = df.selected.astype(int, copy = False) 
     return df
 
-run2_taggers_variables = [
-        'B_Run2_SSPion_Dec',
-        'B_Run2_SSPion_Omega',
-        'B_Run2_SSKaon_Dec',
-        'B_Run2_SSKaon_Omega',
-        'B_Run2_SSProton_Dec',
-        'B_Run2_SSProton_Omega',
-        'B_Run2_OSKaon_Dec',
-        'B_Run2_OSKaon_Omega',
-        'B_Run2_OSElectron_Dec',
-        'B_Run2_OSElectron_Omega',
-        'B_Run2_OSMuon_Dec',
-        'B_Run2_OSMuon_Omega',
-    ]
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(
@@ -103,14 +92,18 @@ if __name__ == '__main__':
     with open('configs/daughter_kinematics.yaml', 'r') as f:
         daughter_kinematics = yaml.safe_load(f)
         extra_variables += daughter_kinematics[cfg.evtType]
+
+    with open('configs/reference_ft_variables.txt', 'r') as f:
+        reference_ft_variables = f.read().splitlines()
+        reference_ft_variables = [var for var in reference_ft_variables if not var.startswith('#')]
     
-    loading_variables = tagger_features + selection_variables + extra_variables + run2_taggers_variables
+    loading_variables = tagger_features + selection_variables + extra_variables + reference_ft_variables
     loading_variables = np.unique(loading_variables).tolist()
     if cfg.BKG0: loading_variables += ['B_BKGCAT']
     loading_variables.append(get_mass_label(cfg.evtType))
 
     if cfg.data_type == 'Data':
-        loading_variables += ["B_Tr_T_IsInTree", "FillNumber"]
+        loading_variables += ["B_Tr_T_IsInTree"]
         loading_variables.remove('B_Tr_T_Origin_Flag') # only in MC, replace with B_Tr_T_IsInTree in data
     else:
         loading_variables += ['B_TRUEID']
@@ -119,6 +112,15 @@ if __name__ == '__main__':
     print(loading_variables)
     df = apply_preSelections(cfg.to_select, cfg.cut_file, cfg.treename, loading_variables, cfg.BKG0, cfg.data_type, cfg.evtType)
 
+    df['event_entry'] = df['file_id'].astype(str) + '_' + df['RUNNUMBER'].astype(str) + '_' + df['EVENTNUMBER'].astype(str)
+    print('Number of events in the dataset:', df['event_entry'].nunique())
+    print('Number of tracks in the dataset:', len(df))
+    print('Amount of tracks per event in the dataset:', len(df)/df['event_entry'].nunique())
+    print('Number of events with selected tracks in the dataset:', df[df.selected == 1]['event_entry'].nunique())
+    print('Number of selected tracks in the dataset:', len(df[df.selected == 1]))
+    print('Amount of selected tracks per event in the dataset:', len(df[df.selected == 1])/df[df.selected == 1]['event_entry'].nunique())
+    print('Track efficiency:', len(df[df.selected == 1])/len(df)*100, '%')
+    print('Event efficiency:', df[df.selected == 1]['event_entry'].nunique()/df['event_entry'].nunique()*100, '%')
 
     # Assignation of the tagging decision (d)
     # d = (-1) * charge of the track --> neutral B: any OS taggers and SS proton tagger, charged B: any taggers

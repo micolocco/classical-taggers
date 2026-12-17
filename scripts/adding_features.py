@@ -191,7 +191,6 @@ def process_chunk(df, evtType):
     # Energy momentum ratios
     df.loc[:,f'B_Tr_T_EoverP']  = df[f'B_Tr_T_ENERGY'] / df[f'B_Tr_T_P']
     df.loc[:,f'B_Tr_T_EoverPT'] = df[f'B_Tr_T_ENERGY'] / df[f'B_Tr_T_PT']
-    df.loc[:,f'B_Tr_T_ET']      = E_T(df, df[f'B_Tr_T_M'])
 
     # Positional distances
     df.loc[:,f'B_Tr_T_Rho'] = np.sqrt(df[f'B_Tr_T_X']**2 + df[f'B_Tr_T_Y']**2)
@@ -218,11 +217,12 @@ def process_chunk(df, evtType):
 def mc_vars_to_data_vars(variables):
         variables = [v for v in variables if ("TRUE" not in v and "BKGCAT" not in v and "Origin_Flag" not in v and "MC" not in v)]  
         variables.append("B_Tr_T_IsInTree")
-        variables.append("FillNumber")
         return variables
 
 
-def get_loading_vars(evtType, data_type, loading_var_path = "configs/loading_variables.txt", signal_class_feat_path = "configs/signal_classifier_features.yaml", classical_selection_features_path = "configs/classic_selection_features.yaml"):
+def get_loading_vars(evtType, data_type, loading_var_path, signal_class_feat_path, 
+                     classical_selection_features_path, reference_ft_variables_path,
+                     daughter_kinematics_path):
     with open(loading_var_path, 'r') as f:
         loading_variables = f.read().splitlines()
     with open(signal_class_feat_path, 'r') as f:
@@ -231,7 +231,11 @@ def get_loading_vars(evtType, data_type, loading_var_path = "configs/loading_var
     with open(classical_selection_features_path, 'r') as f:
         classical_selection_features = yaml.safe_load(f)
         loading_variables += classical_selection_features[evtType]
-    with open("configs/daughter_kinematics.yaml", 'r') as f:
+    with open(reference_ft_variables_path, 'r') as f:
+        reference_ft_variables = f.read().splitlines()
+        reference_ft_variables = [var for var in reference_ft_variables if not var.startswith("#")]
+        loading_variables += reference_ft_variables
+    with open(daughter_kinematics_path, 'r') as f:
         daughter_kinematics = yaml.safe_load(f)
         loading_variables += daughter_kinematics[evtType]
 
@@ -246,7 +250,7 @@ def get_loading_vars(evtType, data_type, loading_var_path = "configs/loading_var
     loading_variables.append(get_mass_label(evtType))
 
 
-    return loading_variables
+    return list(OrderedDict.fromkeys(loading_variables))
 
 if __name__ == '__main__':
     start_script_time = time()
@@ -261,6 +265,8 @@ if __name__ == '__main__':
     parser.add_argument('--loading_features', help='Path to file containing all features to load', type=str)
     parser.add_argument('--signal_class_features', help='Path to yaml file containing the features used by the signal classifier', type=str)
     parser.add_argument('--classic_selection_features', help='Path to yaml file containing the features used by the classical selection', type=str)
+    parser.add_argument('--reference_ft_variables', help='Path to yaml file containing the features used as reference. I.E. V0 and V1 classical taggers as well as IFT.', type=str, default='configs/reference_ft_variables.txt')
+    parser.add_argument('--daughter_kinematics', help='Path to yaml file containing the kinematics features used to analyise if daughter particles are in the tagging tracks', type=str, default='configs/daughter_kinematics.yaml')
     cfg = parser.parse_args()
     pprint(cfg)
     os.makedirs(os.path.dirname(cfg.output), exist_ok=True)
@@ -271,10 +277,35 @@ if __name__ == '__main__':
     abs_id_map = {'Bs2DsPi': 531, 'Bd2JpsiKst': 511, 'Bu2JpsiK': 521, 'Bd2DmPi': 511, 'Bs2JpsiPhi': 531}
     abs_id = abs_id_map.get(cfg.evtType)
 
-    loading_variables = get_loading_vars(cfg.evtType, cfg.data_type, cfg.loading_features, cfg.signal_class_features, cfg.classic_selection_features)
+    loading_variables = get_loading_vars(cfg.evtType, cfg.data_type, cfg.loading_features, cfg.signal_class_features, cfg.classic_selection_features, cfg.reference_ft_variables, cfg.daughter_kinematics)
 
-    # Drop duplicates while preserving order
-    loading_variables = list(OrderedDict.fromkeys(loading_variables))
+    #Temporary Changes for AP testing
+    loading_variables += [
+        'B_Tr_T_CommonHits',
+
+
+        'B_Tr_T_InEcal',
+        'B_Tr_T_ElectronShowerEoP',
+        'B_Tr_T_ElectronShowerDLL',
+        'B_Tr_T_ElectronHypoEoP',
+        'B_Tr_T_HcalPIDe',
+        'B_Tr_T_BremPIDe',
+        'B_Tr_T_RichDLLe',
+        'B_Tr_T_RichDLLmu',
+        'B_Tr_T_RichDLLk',
+        'B_Tr_T_RichDLLp',
+        'B_Tr_T_usedRich1Gas',
+        'B_Tr_T_usedRich2Gas',
+        'B_Tr_T_InMuon',
+        'B_Tr_T_LogMuonChi2',
+        'B_Tr_T_MuonCatBoost',
+        'B_Tr_T_EcalPIDmu',
+        'B_Tr_T_HcalPIDmu',
+        'B_Tr_T_RichDLLbt',
+        'B_Tr_T_EcalPIDe',
+        'B_Tr_T_InHcal',
+        'B_Tr_T_HcalEoP',
+    ]
 
 
     print(f'Loading variables: {loading_variables}')
@@ -319,6 +350,13 @@ if __name__ == '__main__':
             
 
             chunk = process_chunk(chunk, cfg.evtType)
+
+            chunk['event_entry'] = chunk['file_id'].astype(str) + '_' + chunk['RUNNUMBER'].astype(str) + '_' + chunk['EVENTNUMBER'].astype(str)
+            print('Number of events in chunk:', chunk['event_entry'].nunique())
+            print('Number of tracks in chunk:', len(chunk))
+            print('Amount of tracks per event in chunk:', len(chunk)/chunk['event_entry'].nunique())
+            chunk.drop(columns=['event_entry'], inplace=True)
+            
             if i == 0:
                 fout["DecayTree"] = chunk
             else:

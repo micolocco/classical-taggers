@@ -185,6 +185,7 @@ def plot_by_label(df, massname, outpath, filename, nbins = 50):
     texify_dict = {
         'B_DTF_PV_Jpsi_MASS' : r'$m(J/\psi K^{\pm})$',
         'B_DTF_PV_Ds_MASS'   : r'$m(D_{s} K^{\pm})$',
+        'B_M'                 : r'B_M',
     }
 
     plt.figure(figsize=(8, 6))
