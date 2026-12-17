@@ -171,6 +171,16 @@ def _row_specs(calibrations, combined_names, constituent_taggers=None):
     return rows
 
 
+def _delta_parameter_table(matrix, parameter_names, labels):
+    """Label a delta-base parameter matrix of both calibrations."""
+    index = pd.MultiIndex.from_tuples([
+        (label, name)
+        for label, names in zip(labels, parameter_names)
+        for name in names
+    ])
+    return pd.DataFrame(matrix, index=index, columns=index)
+
+
 def _comparison_table(
     calibration_files,
     labels,
@@ -182,7 +192,11 @@ def _comparison_table(
     tree,
     digits,
 ):
-    """Build one Data or MC table and calculate its correlations."""
+    """Build one Data or MC table and calculate its correlations.
+
+    Besides the formatted table, the unformatted numbers are returned as a
+    ``DataFrame`` with one row per tagger (fractions, not percent).
+    """
     columns = pd.MultiIndex.from_tuples([
         (labels[0], f'tagging power on {data_type}'),
         (labels[1], f'tagging power on {data_type}'),
@@ -192,6 +206,9 @@ def _comparison_table(
     rows = []
     row_names = []
     correlations = {}
+    delta_correlations = {}
+    delta_covariances = {}
+    records = []
     calibrations = [_load_calibration(path) for path in calibration_files]
     combined_names = [
         tagger or _combined_tagger_name(calibration)
@@ -206,15 +223,25 @@ def _comparison_table(
             _read_tagging_power(calibration, calibration_name, source=path)
             for calibration, path in zip(calibrations, calibration_files)
         ]
-        correlation_matrix = calculate_tagging_power_correlation(
-            calibration_files,
-            correlation_taggers,
-            mode=mode,
-            data_type=data_type,
-            tree=tree,
+        correlation_matrix, delta_matrix, delta_names, delta_covariance = (
+            calculate_tagging_power_correlation(
+                calibration_files,
+                correlation_taggers,
+                mode=mode,
+                data_type=data_type,
+                tree=tree,
+                return_delta_correlation=True,
+                return_delta_covariance=True,
+            )
         )
         correlation = float(correlation_matrix[0, 1])
         correlations[display_name] = correlation
+        delta_correlations[display_name] = _delta_parameter_table(
+            delta_matrix, delta_names, labels
+        )
+        delta_covariances[display_name] = _delta_parameter_table(
+            delta_covariance, delta_names, labels
+        )
         difference = propagated_difference(powers[0], powers[1], correlation)
         significance = (
             difference[0] / difference[3]
@@ -228,10 +255,25 @@ def _comparison_table(
             significance,
         ])
         row_names.append(display_name)
+        record = {'tagger': display_name, 'calibration_tagger': calibration_name}
+        for label, power in zip(labels, powers):
+            record[f'{label}_tagging_power'] = power[0]
+            record[f'{label}_stat_unc'] = power[1]
+            record[f'{label}_calib_unc'] = power[2]
+        record.update({
+            'tagging_power_calib_correlation': correlation,
+            'difference': difference[0],
+            'difference_stat_unc': difference[1],
+            'difference_calib_unc': difference[2],
+            'difference_total_unc': difference[3],
+            'significance': significance,
+        })
+        records.append(record)
 
     table = pd.DataFrame(rows, index=row_names, columns=columns)
     table.index.name = 'tagger'
-    return table, correlations
+    differences = pd.DataFrame(records)
+    return table, correlations, delta_correlations, delta_covariances, differences
 
 
 def compare_calibrations(
@@ -243,8 +285,14 @@ def compare_calibrations(
     mode='Bd',
     tree='DecayTree;1',
     digits=4,
+    include_mc=True,
 ):
     """Return separate Data/MC tables and per-tagger correlations.
+
+    The correlations are returned twice: the tagging-power correlation used
+    for the difference and the full delta-base calibration-parameter
+    correlation matrix of both calibrations. The corresponding delta-base
+    covariance matrices and the unformatted differences are returned as well.
 
     Only constituent taggers found in both combinations are included. A
     combined (``comb``) row is added when both JSONs contain the same combined
@@ -256,7 +304,7 @@ def compare_calibrations(
         f'Loading Data calibrations from {calibration_files[0]} '
         f'and {calibration_files[1]}...', flush=True
     )
-    data_table, data_correlations = _comparison_table(
+    data_results = _comparison_table(
         calibration_files,
         labels,
         tagger=tagger,
@@ -266,14 +314,16 @@ def compare_calibrations(
         tree=tree,
         digits=digits,
     )
-    tables = {'Data': data_table}
-    correlations = {'Data': data_correlations}
+    results = tuple({'Data': result} for result in data_results)
+
+    if not include_mc:
+        return results
 
     mc_files = [mc_path(path) for path in calibration_files]
     print(f"Loading MC calibrations from {mc_files[0]} and {mc_files[1]}...", flush=True)
 
     if all(os.path.exists(path) for path in mc_files):
-        mc_table, mc_correlations = _comparison_table(
+        mc_results = _comparison_table(
             mc_files,
             labels,
             tagger=tagger,
@@ -283,13 +333,69 @@ def compare_calibrations(
             tree=tree,
             digits=digits,
         )
-        tables['MC'] = mc_table
-        correlations['MC'] = mc_correlations
+        for collection, result in zip(results, mc_results):
+            collection['MC'] = result
 
-    return (
-        tables,
-        correlations,
-    )
+    return results
+
+
+def _long_matrix_table(matrices, value_name):
+    """Flatten ``{data_type: {tagger: matrix}}`` into one long-format table."""
+    records = []
+    for data_type, tagger_matrices in matrices.items():
+        for tagger_name, matrix in tagger_matrices.items():
+            for (label_i, parameter_i), row in matrix.iterrows():
+                for (label_j, parameter_j), value in row.items():
+                    records.append({
+                        'data_type': data_type,
+                        'tagger': tagger_name,
+                        'calibration_i': label_i,
+                        'parameter_i': parameter_i,
+                        'calibration_j': label_j,
+                        'parameter_j': parameter_j,
+                        value_name: value,
+                    })
+    return pd.DataFrame(records)
+
+
+def write_csv_outputs(prefix, differences, delta_correlations, delta_covariances):
+    """Write the comparison results as CSV files starting with ``prefix``.
+
+    Creates ``<prefix>_differences.csv`` (tagging powers, uncertainties,
+    tagging-power correlations and differences as fractions),
+    ``<prefix>_parameter_correlations.csv`` and
+    ``<prefix>_parameter_covariances.csv`` (delta-base calibration parameters
+    of both calibrations in long format).
+    """
+    directory = os.path.dirname(prefix)
+    if directory:
+        os.makedirs(directory, exist_ok=True)
+
+    outputs = {
+        'differences': pd.concat(
+            [
+                table.assign(data_type=data_type)
+                for data_type, table in differences.items()
+            ],
+            ignore_index=True,
+        ),
+        'parameter_correlations': _long_matrix_table(
+            delta_correlations, 'correlation'
+        ),
+        'parameter_covariances': _long_matrix_table(
+            delta_covariances, 'covariance'
+        ),
+    }
+    outputs['differences'] = outputs['differences'][
+        ['data_type'] + [
+            column for column in outputs['differences'].columns
+            if column != 'data_type'
+        ]
+    ]
+    for name, table in outputs.items():
+        path = f'{prefix}_{name}.csv'
+        table.to_csv(path, index=False, float_format='%.10g')
+        print(f'Wrote {path}', flush=True)
 
 
 def main():
@@ -314,9 +420,23 @@ def main():
     )
     parser.add_argument('--mode', default='Bd', help='decay mode passed to ftcalib')
     parser.add_argument('--tree', default='DecayTree;1', help='input ROOT tree')
+    parser.add_argument(
+        '--no_mc', action='store_true',
+        help='skip the MC comparison even if MC calibrations are available',
+    )
+    parser.add_argument(
+        '--output',
+        help=(
+            'path including filename prefix for machine-readable CSV outputs '
+            '(<prefix>_differences.csv, <prefix>_parameter_correlations.csv, '
+            '<prefix>_parameter_covariances.csv)'
+        ),
+    )
     args = parser.parse_args()
 
-    tables, correlations = compare_calibrations(
+    (
+        tables, correlations, delta_correlations, delta_covariances, differences
+    ) = compare_calibrations(
         args.calibrations,
         labels=args.labels,
         tagger=args.tagger,
@@ -324,6 +444,7 @@ def main():
         mode=args.mode,
         tree=args.tree,
         digits=digits,
+        include_mc=not args.no_mc,
     )
 
     print(
@@ -339,6 +460,21 @@ def main():
         print(tables[data_type].to_string(
             float_format=lambda value: f'{value:.{digits}f}'
         ), flush=True)
+        print(
+            f'\n{data_type} delta-base calibration-parameter correlations:',
+            flush=True,
+        )
+        for tagger_name, matrix in delta_correlations[data_type].items():
+            print(f'\n  {tagger_name}:', flush=True)
+            print(matrix.to_string(
+                float_format=lambda value: f'{value:+.{digits}f}'
+            ), flush=True)
+
+    if args.output:
+        print(flush=True)
+        write_csv_outputs(
+            args.output, differences, delta_correlations, delta_covariances
+        )
 
 
 if __name__ == '__main__':
@@ -354,6 +490,7 @@ python scripts/tagging_power_comp_table.py \
 /ceph/users/togasa/FlavourTagging/Data/savedModels/Bd2JpsiKst/combinations/Run3/trained_Data/v1_2StageSS_newFeatures_balanced/union_PROBNN/SSPion_SSProton_OSKaon_OSMuon_OSElectron/calibration.json \
 /ceph/users/togasa/FlavourTagging/Data/savedModels/Bd2JpsiKst/combinations/Run3/trained_Data/allBKGCAT_notSamePV_noOSP_SSK_balanced/union_PROBNN/SSPion_SSProton_OSKaon_OSMuon_OSElectron/calibration.json \
 --labels 2StageDT v1_tree \
+--output /ceph/users/togasa/FlavourTagging/comparisons/tagging_power_diff/v1DT_vs_2StageDT/Bd2JpsiKst_comb \
 &> /ceph/users/togasa/FlavourTagging/comparisons/tagging_power_diff/v1DT_vs_2StageDT/Bd2JpsiKst_comb.log
 
 #Bs2DsPi combination v1_tree vs 2StageDT comparison:
@@ -362,6 +499,7 @@ python scripts/tagging_power_comp_table.py \
 /ceph/users/togasa/FlavourTagging/Data/savedModels/Bs2DsPi/combinations/Run3/trained_Data/allBKGCAT_notSamePV_noOSP_SSK_balanced/union_PROBNN/SSKaon_OSKaon_OSMuon_OSElectron/calibration.json \
 --labels 2StageDT v1_tree \
 --mode Bs \
+--output /ceph/users/togasa/FlavourTagging/comparisons/tagging_power_diff/v1DT_vs_2StageDT/Bs2DsPi_comb \
 &> /ceph/users/togasa/FlavourTagging/comparisons/tagging_power_diff/v1DT_vs_2StageDT/Bs2DsPi_comb.log
 
 #Bu2JpsiK combination v1_tree vs 2StageDT comparison:
@@ -370,6 +508,7 @@ python scripts/tagging_power_comp_table.py \
 /ceph/users/togasa/FlavourTagging/Data/savedModels/Bu2JpsiK/combinations/Run3/trained_Data/allBKGCAT_notSamePV_noOSP_SSK_balanced/union_PROBNN/OSKaon_OSMuon_OSElectron/calibration.json \
 --labels 2StageDT v1_tree \
 --mode Bu \
+--output /ceph/users/togasa/FlavourTagging/comparisons/tagging_power_diff/v1DT_vs_2StageDT/Bu2JpsiK_comb \
 &> /ceph/users/togasa/FlavourTagging/comparisons/tagging_power_diff/v1DT_vs_2StageDT/Bu2JpsiK_comb.log
 
 
@@ -379,6 +518,7 @@ python scripts/tagging_power_comp_table.py \
 /ceph/users/togasa/FlavourTagging/Data/savedModels/Bd2JpsiKst/combinations/Run3/trained_Data/v1_2StageSS_newFeatures_balanced/union_PROBNN/SSPion_SSProton_OSKaon_OSMuon_OSElectron/calibration.json \
 /ceph/users/togasa/FlavourTagging/Data/savedModels/Bd2JpsiKst/combinations/Run3/trained_MC/v1_2StageSS_newFeatures_balanced/union_PROBNN/SSPion_SSProton_OSKaon_OSMuon_OSElectron/calibration.json \
 --labels Data_trained MC_trained \
+--output /ceph/users/togasa/FlavourTagging/comparisons/tagging_power_diff/2StageDT_Data_vs_MC/Bd2JpsiKst_comb \
 &> /ceph/users/togasa/FlavourTagging/comparisons/tagging_power_diff/2StageDT_Data_vs_MC/Bd2JpsiKst_comb.log
 
 #Bs2DsPi combination v1_tree_retrained_Data vs v1_taggers comparison:
@@ -387,6 +527,7 @@ python scripts/tagging_power_comp_table.py \
 /ceph/users/togasa/FlavourTagging/Data/savedModels/Bs2DsPi/combinations/Run3/trained_MC/v1_2StageSS_newFeatures_balanced/union_PROBNN/SSKaon_OSKaon_OSMuon_OSElectron/calibration.json \
 --labels Data_trained MC_trained \
 --mode Bs \
+--output /ceph/users/togasa/FlavourTagging/comparisons/tagging_power_diff/2StageDT_Data_vs_MC/Bs2DsPi_comb \
 &> /ceph/users/togasa/FlavourTagging/comparisons/tagging_power_diff/2StageDT_Data_vs_MC/Bs2DsPi_comb.log
 
 #Bu2JpsiK combination v1_tree_retrained_Data vs v1_taggers comparison:
@@ -395,6 +536,7 @@ python scripts/tagging_power_comp_table.py \
 /ceph/users/togasa/FlavourTagging/Data/savedModels/Bu2JpsiK/combinations/Run3/trained_MC/v1_2StageSS_newFeatures_balanced/union_PROBNN/OSKaon_OSMuon_OSElectron/calibration.json \
 --labels Data_trained MC_trained \
 --mode Bu \
+--output /ceph/users/togasa/FlavourTagging/comparisons/tagging_power_diff/2StageDT_Data_vs_MC/Bu2JpsiK_comb \
 &> /ceph/users/togasa/FlavourTagging/comparisons/tagging_power_diff/2StageDT_Data_vs_MC/Bu2JpsiK_comb.log
 
 
@@ -404,6 +546,7 @@ python scripts/tagging_power_comp_table.py \
 /ceph/users/togasa/FlavourTagging/Data/savedModels/Bd2JpsiKst/combinations/Run3/trained_Data/allBKGCAT_notSamePV_noOSP_SSK_balanced/union_PROBNN/SSPion_SSProton_OSKaon_OSMuon_OSElectron/calibration.json \
 /ceph/users/togasa/FlavourTagging/Data/savedModels/Bd2JpsiKst/combinations/Run3/trained_MC/allBKGCAT_notSamePV_noOSP_SSK_balanced/union_PROBNN/SSPion_SSProton_OSKaon_OSMuon_OSElectron/calibration.json \
 --labels Data_trained MC_trained \
+--output /ceph/users/togasa/FlavourTagging/comparisons/tagging_power_diff/Data_vs_MC/Bd2JpsiKst_comb \
 &> /ceph/users/togasa/FlavourTagging/comparisons/tagging_power_diff/Data_vs_MC/Bd2JpsiKst_comb.log
 
 #Bs2DsPi combination v1_tree_retrained_Data vs v1_taggers comparison:
@@ -412,6 +555,7 @@ python scripts/tagging_power_comp_table.py \
 /ceph/users/togasa/FlavourTagging/Data/savedModels/Bs2DsPi/combinations/Run3/trained_MC/allBKGCAT_notSamePV_noOSP_SSK_balanced/union_PROBNN/SSKaon_OSKaon_OSMuon_OSElectron/calibration.json \
 --labels Data_trained MC_trained \
 --mode Bs \
+--output /ceph/users/togasa/FlavourTagging/comparisons/tagging_power_diff/Data_vs_MC/Bs2DsPi_comb \
 &> /ceph/users/togasa/FlavourTagging/comparisons/tagging_power_diff/Data_vs_MC/Bs2DsPi_comb.log
 
 #Bu2JpsiK combination v1_tree_retrained_Data vs v1_taggers comparison:
@@ -420,6 +564,7 @@ python scripts/tagging_power_comp_table.py \
 /ceph/users/togasa/FlavourTagging/Data/savedModels/Bu2JpsiK/combinations/Run3/trained_MC/allBKGCAT_notSamePV_noOSP_SSK_balanced/union_PROBNN/OSKaon_OSMuon_OSElectron/calibration.json \
 --labels Data_trained MC_trained \
 --mode Bu \
+--output /ceph/users/togasa/FlavourTagging/comparisons/tagging_power_diff/Data_vs_MC/Bu2JpsiK_comb \
 &> /ceph/users/togasa/FlavourTagging/comparisons/tagging_power_diff/Data_vs_MC/Bu2JpsiK_comb.log
 
 
@@ -429,6 +574,7 @@ python scripts/tagging_power_comp_table.py \
 /ceph/users/togasa/FlavourTagging/Data/savedModels/Bd2JpsiKst/combinations/Run3/trained_Data/allBKGCAT_notSamePV_noOSP_SSK_balanced/union_PROBNN/SSPion_SSProton_OSKaon_OSMuon_OSElectron/calibration.json \
 /ceph/users/togasa/FlavourTagging/Data/savedModels/Bd2JpsiKst/combinations/Run3/Run3v1/old_training_allBKGCAT_notSamePV_noOSP_SSK_balanced/union_PROBNN_edited_for_benchmark/SSPion_SSProton_OSKaon_OSMuon_OSElectron/calibration.json \
 --labels v1_tree_retrained v1_taggers \
+--output /ceph/users/togasa/FlavourTagging/comparisons/tagging_power_diff/Data_vs_benchmark/Bd2JpsiKst_comb \
 &> /ceph/users/togasa/FlavourTagging/comparisons/tagging_power_diff/Data_vs_benchmark/Bd2JpsiKst_comb.log
 
 #Bs2DsPi combination v1_tree_retrained_Data vs v1_taggers comparison:
@@ -437,6 +583,7 @@ python scripts/tagging_power_comp_table.py \
 /ceph/users/togasa/FlavourTagging/Data/savedModels/Bs2DsPi/combinations/Run3/Run3v1/old_training_allBKGCAT_notSamePV_noOSP_SSK_balanced/union_PROBNN_edited_for_benchmark/SSKaon_OSKaon_OSMuon_OSElectron/calibration.json \
 --labels v1_tree_retrained v1_taggers \
 --mode Bs \
+--output /ceph/users/togasa/FlavourTagging/comparisons/tagging_power_diff/Data_vs_benchmark/Bs2DsPi_comb \
 &> /ceph/users/togasa/FlavourTagging/comparisons/tagging_power_diff/Data_vs_benchmark/Bs2DsPi_comb.log
 
 #Bu2JpsiK combination v1_tree_retrained_Data vs v1_taggers comparison:
@@ -445,6 +592,7 @@ python scripts/tagging_power_comp_table.py \
 /ceph/users/togasa/FlavourTagging/Data/savedModels/Bu2JpsiK/combinations/Run3/Run3v1/old_training_allBKGCAT_notSamePV_noOSP_SSK_balanced/union_PROBNN_edited_for_benchmark/OSKaon_OSMuon_OSElectron/calibration.json \
 --labels v1_tree_retrained v1_taggers \
 --mode Bu \
+--output /ceph/users/togasa/FlavourTagging/comparisons/tagging_power_diff/Data_vs_benchmark/Bu2JpsiK_comb \
 &> /ceph/users/togasa/FlavourTagging/comparisons/tagging_power_diff/Data_vs_benchmark/Bu2JpsiK_comb.log
 
 
@@ -454,6 +602,7 @@ python scripts/tagging_power_comp_table.py \
 /ceph/users/togasa/FlavourTagging/Data/savedModels/Bd2JpsiKst/combinations/Run3/trained_MC/allBKGCAT_notSamePV_noOSP_SSK_balanced/union_PROBNN/SSPion_SSProton_OSKaon_OSMuon_OSElectron/calibration.json \
 /ceph/users/togasa/FlavourTagging/Data/savedModels/Bd2JpsiKst/combinations/Run3/Run3v1/allBKGCAT_notSamePV_noOSP_SSK_balanced/union_PROBNN_edited_for_benchmark/SSPion_SSProton_OSKaon_OSMuon_OSElectron/calibration.json \
 --labels v1_tree_retrained v1_taggers \
+--output /ceph/users/togasa/FlavourTagging/comparisons/tagging_power_diff/MC_vs_benchmark/Bd2JpsiKst_comb \
 &> /ceph/users/togasa/FlavourTagging/comparisons/tagging_power_diff/MC_vs_benchmark/Bd2JpsiKst_comb.log
 
 #Bs2DsPi combination v1_tree_retrained_MC vs v1_taggers comparison:
@@ -462,6 +611,7 @@ python scripts/tagging_power_comp_table.py \
 /ceph/users/togasa/FlavourTagging/Data/savedModels/Bs2DsPi/combinations/Run3/Run3v1/allBKGCAT_notSamePV_noOSP_SSK_balanced/union_PROBNN_edited_for_benchmark/SSKaon_OSKaon_OSMuon_OSElectron/calibration.json \
 --labels v1_tree_retrained v1_taggers \
 --mode Bs \
+--output /ceph/users/togasa/FlavourTagging/comparisons/tagging_power_diff/MC_vs_benchmark/Bs2DsPi_comb \
 &> /ceph/users/togasa/FlavourTagging/comparisons/tagging_power_diff/MC_vs_benchmark/Bs2DsPi_comb.log
 
 #Bu2JpsiK combination v1_tree_retrained_MC vs v1_taggers comparison:
@@ -470,7 +620,34 @@ python scripts/tagging_power_comp_table.py \
 /ceph/users/togasa/FlavourTagging/Data/savedModels/Bu2JpsiK/combinations/Run3/Run3v1/allBKGCAT_notSamePV_noOSP_SSK_balanced/union_PROBNN_edited_for_benchmark/OSKaon_OSMuon_OSElectron/calibration.json \
 --labels v1_tree_retrained v1_taggers \
 --mode Bu \
+--output /ceph/users/togasa/FlavourTagging/comparisons/tagging_power_diff/MC_vs_benchmark/Bu2JpsiK_comb \
 &> /ceph/users/togasa/FlavourTagging/comparisons/tagging_power_diff/MC_vs_benchmark/Bu2JpsiK_comb.log
+
+
+#Bd2JpsiKst combination v0 vs v1 comparison:
+python scripts/tagging_power_comp_table.py \
+/ceph/users/togasa/FlavourTagging/v1_tuples/Data/savedModels/Bd2JpsiKst/combinations/Run3/Run3v0/allBKGCAT_notSamePV_noOSP_SSK_balanced/union_PROBNN_edited_for_benchmark/SSPion_SSProton_OSKaon_OSMuon_OSElectron/calibration.json \
+/ceph/users/togasa/FlavourTagging/v1_tuples/Data/savedModels/Bd2JpsiKst/combinations/Run3/Run3v1/allBKGCAT_notSamePV_noOSP_SSK_balanced/union_PROBNN_edited_for_benchmark/SSPion_SSProton_OSKaon_OSMuon_OSElectron/calibration.json \
+--labels v0 v1 \
+--mode Bd \
+--no_mc \
+--output /ceph/users/togasa/FlavourTagging/v1_tuples/comparisons/tagging_power_diff/V0_vs_V1/Bd2JpsiKst_sandwich_corr \
+&> /ceph/users/togasa/FlavourTagging/v1_tuples/comparisons/tagging_power_diff/V0_vs_V1/Bd2JpsiKst_sandwich_corr.log
+
+
+
+#Bs2DsPi combination v0 vs v1 comparison:
+python scripts/tagging_power_comp_table.py \
+/ceph/users/togasa/FlavourTagging/v1_tuples/Data/savedModels/Bs2DsPi/combinations/Run3/Run3v0/allBKGCAT_notSamePV_noOSP_SSK_balanced/union_PROBNN_edited_for_benchmark/SSKaon_OSKaon_OSMuon_OSElectron/calibration.json \
+/ceph/users/togasa/FlavourTagging/v1_tuples/Data/savedModels/Bs2DsPi/combinations/Run3/Run3v1/allBKGCAT_notSamePV_noOSP_SSK_balanced/union_PROBNN_edited_for_benchmark/SSKaon_OSKaon_OSMuon_OSElectron/calibration.json \
+--labels v0 v1 \
+--mode Bs \
+--no_mc \
+--output /ceph/users/togasa/FlavourTagging/v1_tuples/comparisons/tagging_power_diff/V0_vs_V1/Bs2DsPi_sandwich_corr \
+&> /ceph/users/togasa/FlavourTagging/v1_tuples/comparisons/tagging_power_diff/V0_vs_V1/Bs2DsPi_sandwich_corr.log
+
+
+
 
 
 

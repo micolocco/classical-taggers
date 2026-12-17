@@ -10,6 +10,39 @@ from io import StringIO
 import lhcb_ftcalib as ft
 
 
+
+
+#After Tuple migration
+# def load_dataframes(root_paths, labels, base_vars, taggers):
+#     df = None
+
+#     for path, label in zip(root_paths, labels):
+#         if 'V0' in label:
+#             vars = ['B_v0_' + tagger + '_TAGETA' for tagger in taggers] + ['B_v0_' + tagger + '_TAGDEC' for tagger in taggers]
+#         else:
+#             vars = [tagger + '_Eta' for tagger in taggers] + [tagger + '_TagDec' for tagger in taggers] + [tagger + '_TAGETA' for tagger in taggers]
+
+
+#         with uproot.open(path) as f:
+#             _df = f[cfg.tree].arrays(base_vars + vars, library="pd")
+#             _df["label"] = label
+
+#         if 'V0' in label:
+#             rename_dict = {f'B_v0_{tagger}_TAGETA': f'{tagger}_Eta' for tagger in taggers}
+#             rename_dict.update({f'B_v0_{tagger}_TAGDEC': f'{tagger}_TagDec' for tagger in taggers})
+#             _df.rename(columns=rename_dict, inplace=True)
+
+#         if 'index' in _df.columns:
+#             _df.drop(columns=['index'], inplace=True)
+
+#         if df is None:
+#             df = _df
+#         else:
+#             df = pd.concat([df, _df], ignore_index=True).reset_index(drop=True)
+#     return df
+
+
+
 def load_dataframes(root_paths, labels, base_vars, taggers):
     df = None
 
@@ -252,8 +285,16 @@ def _get_sandwich_estimator_verbose(tagger1, tagger2):
 
     cov_delta_base =  tagger2_base @ tagger1_base @ cov_flav_base @ tagger1_base.T @ tagger2_base.T
 
+    corr_delta_base = _correlation_from_covariance(cov_delta_base)
+    delta_names = (
+        _delta_parameter_names(dim1),
+        _delta_parameter_names(dim2),
+    )
+
     print("\n\n cov_delta_base starts", flush = True)
     print(cov_delta_base)
+    print("\n\n corr_delta_base starts", flush = True)
+    print(corr_delta_base)
 
 
     cov_ave_base = np.block([
@@ -311,10 +352,27 @@ def _get_sandwich_estimator_verbose(tagger1, tagger2):
     print("\n\n corr tagging power starts", flush = True)
     print(corr_tagpower)
 
-    return cov_tagpower, corr_tagpower
+    return cov_tagpower, corr_tagpower, corr_delta_base, delta_names, cov_delta_base
 
 
-def get_sandwich_estimator(tagger1, tagger2, verbose=False):
+def _correlation_from_covariance(cov):
+    """Return the correlation matrix belonging to a covariance matrix."""
+    std = np.sqrt(np.diag(cov))
+    return cov / np.outer(std, std)
+
+
+def _delta_parameter_names(dim):
+    """Return generic names for the ``dim`` delta-base parameters of a tagger."""
+    return [f'par{i}' for i in range(dim)]
+
+
+def get_sandwich_estimator(
+    tagger1,
+    tagger2,
+    verbose=False,
+    return_delta_correlation=False,
+    return_delta_covariance=False,
+):
     """Return the tagging-power covariance and correlation matrices.
 
     Parameters
@@ -323,13 +381,28 @@ def get_sandwich_estimator(tagger1, tagger2, verbose=False):
         Applied ``lhcb_ftcalib`` taggers built from corresponding event samples.
     verbose:
         Retain the detailed matrix dump from the original diagnostic script.
+    return_delta_correlation:
+        Additionally return the calibration-parameter correlation matrix in the
+        delta base of both taggers and the corresponding parameter names
+        ``(names_tagger1, names_tagger2)``.
+    return_delta_covariance:
+        Additionally return the calibration-parameter covariance matrix in the
+        delta base of both taggers (after the correlation outputs, if any).
 
     This small, quiet wrapper is the supported entry point for other scripts.
     """
     if verbose:
-        return _get_sandwich_estimator_verbose(tagger1, tagger2)
-    with redirect_stdout(StringIO()):
-        return _get_sandwich_estimator_verbose(tagger1, tagger2)
+        result = _get_sandwich_estimator_verbose(tagger1, tagger2)
+    else:
+        with redirect_stdout(StringIO()):
+            result = _get_sandwich_estimator_verbose(tagger1, tagger2)
+    cov_tagpower, corr_tagpower, corr_delta_base, delta_names, cov_delta_base = result
+    output = (cov_tagpower, corr_tagpower)
+    if return_delta_correlation:
+        output += (corr_delta_base, delta_names)
+    if return_delta_covariance:
+        output += (cov_delta_base,)
+    return output
 
 
 def _load_combined_tagger(
@@ -340,11 +413,11 @@ def _load_combined_tagger(
     mode,
     data_type,
     tree,
+    tagger_type='Run3v1'
 ):
     """Construct one applied combined tagger for the sandwich calculation."""
     with uproot.open(root_path) as root_file:
         root_tree = root_file[tree]
-        available = {str(key).split(';')[0] for key in root_tree.keys()}
         columns = ['B_ID', 'signal_weights'] if data_type == 'Data' else ['B_TRUEID']
 
         if mode != 'Bu':
@@ -354,12 +427,13 @@ def _load_combined_tagger(
 
         branch_names = {}
         for tagger in taggers:
-            run3_names = (f'{tagger}_Eta', f'{tagger}_TagDec')
-            run2_names = (f'B_Run2_{tagger}_Omega', f'B_Run2_{tagger}_Dec')
-            if set(run3_names) <= available:
-                branch_names[tagger] = run3_names
+            if tagger_type == 'Run3v0':
+                col_names = (f'B_Run2_{tagger}_Omega', f'B_Run2_{tagger}_Dec')
+                # col_names = (f'B_v0_{tagger}_TAGETA', f'B_v0_{tagger}_TAGDEC')
             else:
-                branch_names[tagger] = run2_names
+                col_names = (f'{tagger}_Eta', f'{tagger}_TagDec')
+            
+            branch_names[tagger] = col_names
             columns.extend(branch_names[tagger])
         dataframe = root_tree.arrays(columns, library='pd')
         del root_tree
@@ -410,17 +484,25 @@ def calculate_tagging_power_correlation(
     mode='Bd',
     data_type='Data',
     tree='DecayTree;1',
-    filename='combined_tagged.root'
+    filename='combined_tagged.root',
+    verbose=False,
+    return_delta_correlation=False,
+    return_delta_covariance=False,
 ):
     """Calculate the sandwich correlation for two combined calibrations.
 
     Each ROOT path and the combined-tagger name are inferred from the supplied
-    calibration path and tagger list.
+    calibration path and tagger list. With ``return_delta_correlation`` the
+    delta-base parameter correlation matrix and parameter names are returned
+    in addition to the tagging-power correlation. With
+    ``return_delta_covariance`` the delta-base parameter covariance matrix is
+    appended as well.
     """
     combined_root_files = [
         os.path.join(os.path.dirname(path), filename)
         for path in calibration_files
     ]
+    tagger_types = [path.split('combinations')[1].split('/')[2] for path in combined_root_files]
     combined_tagger_name = '_'.join(taggers)
     combined_taggers = [
         _load_combined_tagger(
@@ -431,15 +513,26 @@ def calculate_tagging_power_correlation(
             mode,
             data_type,
             tree,
+            tagger_type=tagger_type
         )
-        for root_path, calibration_path in zip(
-            combined_root_files, calibration_files
+        for root_path, calibration_path, tagger_type in zip(
+            combined_root_files, calibration_files, tagger_types
         )
     ]
-    _, correlation = get_sandwich_estimator(
-        combined_taggers[0], combined_taggers[1]
+    _, correlation, *delta_outputs = get_sandwich_estimator(
+        combined_taggers[0],
+        combined_taggers[1],
+        verbose,
+        return_delta_correlation=return_delta_correlation,
+        return_delta_covariance=return_delta_covariance,
     )
-    return correlation
+
+    if delta_outputs:
+        res = (correlation, *delta_outputs)
+    else:
+        res = correlation
+
+    return res
 
 
 '''
@@ -570,8 +663,11 @@ if __name__ == "__main__":
         print(list(tagger_df.columns))
 
         print(f'Omega values for {label}:')
-        print(df_label[f'{tagger}_OMEGA'].to_numpy())
-        print(tagger_df[f"{tagger}_OMEGA"].values)
+
+        print(list(df_label.columns))
+
+        # print(df_label[f'{tagger}_TAGETA'].to_numpy())
+        # print(tagger_df[f"{tagger}_TAGETA"].values)
 
         print(f'Tagging power of {label} combined: {col_tagger.stats.tagging_power(calibrated = True)}')
 
