@@ -206,6 +206,8 @@ if __name__ == '__main__':
     
     parser.add_argument('--real_data', help='Files of real data for the combinatorial background', nargs='+')
     parser.add_argument('--mc_data', help='Files of simulated data as signal target', nargs='+')
+    parser.add_argument('--real_data_test', help='Files of real data used to evaluate the BDT and determine the cut', nargs='+')
+    parser.add_argument('--mc_data_test', help='Files of simulated data used to evaluate the BDT and determine the cut', nargs='+')
     parser.add_argument('--target_path', help='Name of the output dir', type=str, default='../test')
     parser.add_argument('--treename', help='Tree name of the raw ntuples', type=str, default='DecayTree;1')
     parser.add_argument('--decay_type', help='Event decay', type=str)
@@ -282,14 +284,29 @@ if __name__ == '__main__':
     train_losses, val_losses = model.fit(X[:10000], y[:10000], indices[:10000])
     print(f'Training ends {datetime.datetime.now().strftime("%H:%M:%S")}', flush=True)
 
-    
+    # Evaluate the BDT and determine the cut on the test files, which are not used in any of the folds
+    print(f'Reading of test files begins {datetime.datetime.now().strftime("%H:%M:%S")}', flush=True)
+    data = read_files(cfg.real_data_test, vars_to_load, cfg.treename, massname = cfg.massname, lower_USB_bound = cfg.USB_start)
+    data['label'] = 0
+    MC = read_files(cfg.mc_data_test, vars_to_load, cfg.treename, massname = cfg.massname)
+    MC['label'] = 1
+    df = pd.concat([data, MC]).reset_index(drop=True)
+    del MC
+    del data
+    print(f'Test set num_rows: {len(df["event_entry"])} unique events: {df["event_entry"].nunique()}', flush=True)
+    print(f'Reading of test files ends {datetime.datetime.now().strftime("%H:%M:%S")}', flush=True)
+
+    X = df.drop(columns=[cfg.massname, 'label', 'event_entry', 'candidate_entry']).to_numpy()
+    y = df['label'].to_numpy()
+    indices = df['candidate_entry'].to_numpy()
+
 
     y_pred = model.predict_proba(X, indices)#[:,1]
     print(f'Predicting ends {datetime.datetime.now().strftime("%H:%M:%S")}', flush=True)
 
     print(y_pred, flush=True)
     auc = roc_auc_score(y, y_pred)
-    print(f"Val ROC AUC: {auc:.4f}", flush=True)
+    print(f"Test ROC AUC: {auc:.4f}", flush=True)
 
 
     # Plot ROC curve

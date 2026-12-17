@@ -58,7 +58,7 @@ def get_raw_paths(decay, ID, data_type):
 #Raw Data Files
 raw_data = {}
 for decay in taggers_conf.keys():
-    first_file = '00420478_00000001_1.data24' if decay != 'Bs2DsPi' else '00420172_00000001_1.data24'
+    first_file = '00474810_00000001_1.data24' if decay != 'Bs2DsPi' else '00474802_00000001_1.data24'
 
     base_path = join(dirname(get_raw_paths(decay, first_file, 'Data')) , '*.root')
     files = glob.glob(base_path)
@@ -874,31 +874,39 @@ def add_features_hours(wildcards):
     else:
         return 1
 
-rule add_features:
+rule add_features_and_split:
     input:
-        script = join(repo, 'scripts/adding_features.py'),
+        script = join(repo, 'scripts/add_features_and_split.py'),
         loading_vars = join(repo, 'configs/loading_variables.txt'),
         signal_class_features = join(repo, 'configs/signal_classifier_features.yaml'),
         classical_selection_features = join(repo, 'configs/classic_selection_features.yaml'),
         raw = lambda wildcards: get_raw_paths(wildcards.decay, wildcards.ID, wildcards.data_type),
-    output: 
-        root =join(out, '{data_type}/NTuples/1_added_features/{decay}/{ID}.root'), 
-    log:                            
-        join(out, '{data_type}/NTuples/1_added_features/{decay}/.{ID}.log')
+        hyper_int = join(repo, 'configs/hyperpar_intervals.yaml'), # For the train-val proportions
+    output:
+        train      = join(out, '{data_type}/NTuples/2_split/{decay}/{corrected}train/{ID}.root'),
+        validation = join(out, '{data_type}/NTuples/2_split/{decay}/{corrected}validation/{ID}.root'),
+        test       = join(out, '{data_type}/NTuples/2_split/{decay}/{corrected}test/{ID}.root'),
+    log:
+        join(out, '{data_type}/NTuples/2_split/{decay}/{corrected}log/.{ID}.log'),
     resources:
         max_retries=0,
         request_memory = 20_000,
         mem = 20_000,
-        MaxRunHours = 4, #add_features_hours, # Bs2DsPi is a bit bigger so give it more time
+        MaxRunHours = 4,
     run:
+        if wildcards.corrected != '':
+            raise ValueError('PID corrections are not applied by add_features_and_split.py')
         tree = find_tree_name(wildcards.decay)
-       
+
         cmd = [
-            'python', input.script,
+            'python -u', input.script,
             '--raw {input.raw}',
-            '--output {output}',
+            '--train {output.train}',
+            '--validation {output.validation}',
+            '--test {output.test}',
             '--evtType {wildcards.decay}',
             '--treename', tree,
+            '--config {input.hyper_int}',
             '--loading_features {input.loading_vars}',
             '--signal_class_features {input.signal_class_features}',
             '--classic_selection_features {input.classical_selection_features}',
@@ -943,56 +951,6 @@ rule combine_small_files:
         print(' '.join(cmd))
         shell(' '.join(cmd))
 
-def get_to_split(wildcards):
-    decay = wildcards.decay
-    if decay == 'Bs2JpsiKst':
-        decay = 'Bd2JpsiKst' # For Bs2JpsiKst use the Bs fraction of Bd2JpsiKst tuples
-    if wildcards.corrected != '' and wildcards.data_type == 'Data':
-        raise ValueError('Corrections are only applicable for MC')
-
-    return join(out, f'{wildcards.data_type}/NTuples/1_added_features/{wildcards.decay}/{wildcards.corrected}{wildcards.ID}.root')
-
-    # if wildcards.data_type == 'MC' or wildcards.decay == 'Bs2DsPi': 
-    #     #Skipp combining for MC as its not needed and Bs2DsPi as the files are too big
-    #     return join(out, f'{wildcards.data_type}/NTuples/1_added_features/{wildcards.decay}/{wildcards.corrected}{wildcards.ID}.root')
-    # else:
-    #     return join(out, f'Data/NTuples/1_added_features/{wildcards.decay}/combined/{wildcards.ID}.root'),
-        
-
-rule split_sample:
-    input:
-        script = join(repo, 'scripts/split_train_val_test.py'),
-        to_split = get_to_split,
-                                
-
-        hyper_int = join(repo, 'configs/hyperpar_intervals.yaml'), # For the train-val proportions
-    output:
-        train      = join(out, '{data_type}/NTuples/2_split/{decay}/{corrected}train/{ID}.root'),
-        validation = join(out, '{data_type}/NTuples/2_split/{decay}/{corrected}validation/{ID}.root'),
-        test       = join(out, '{data_type}/NTuples/2_split/{decay}/{corrected}test/{ID}.root'),
-    log:
-        join(out, '{data_type}/NTuples/2_split/{decay}/{corrected}log/.{ID}.log'),
-    resources:
-        max_retries=0,
-        request_memory = 128_000,
-        mem = 128_000,
-        MaxRunHours = 4,
-    run:
-        out_path = os.path.dirname(os.path.dirname(output.train))
-        treename = '"DecayTree;1"' 
-        
-        cmd = [
-            'python -u', input.script,
-            '--to_split {input.to_split}',
-            '--target_path', out_path,
-            '--config {input.hyper_int}',
-            '--treename', treename,
-            '--data_type {wildcards.data_type}',
-            '--decay {wildcards.decay}',
-            '&> {log}',
-        ]
-        shell(' '.join(cmd))
-
 def get_obs_name(decay):
     return 'B_M' # looking into it for now, may need the proper constrained masses after all
 
@@ -1007,11 +965,24 @@ def get_obs_name(decay):
     else:
         raise ValueError(f'Unknown decay {decay}')
 
+def get_BDT_input_paths(decay, data_type, purpose):
+    # The folds of the BDT are made from the train and validation split, the test split is used to evaluate it and determine the cut
+    train = train_split_data[decay] if data_type == 'Data' else train_split_mc[decay]
+    validation = [f.replace('/train/', '/validation/') for f in train]
+    test = [f.replace('/train/', '/test/') for f in train]
+    if data_type == 'Data' and decay[:2] == 'Bs':
+        # Bs data has no train split -> half of the test files are used for training (only their sideband is used by the BDT)
+        test = sorted(test)
+        train, test = test[:len(test)//2], test[len(test)//2:]
+    return train + validation if purpose == 'train' else test
+
 rule train_signal_classifier:
     input:
         script = join(repo, 'scripts/train_BDT.py'),
-        data = lambda wildcards: combined_data[wildcards.decay] if wildcards.decay != 'Bs2DsPi' else feat_added_data[wildcards.decay],
-        mc = lambda wildcards: feat_added_mc[wildcards.decay], 
+        data      = lambda wildcards: get_BDT_input_paths(wildcards.decay, 'Data', 'train'),
+        mc        = lambda wildcards: get_BDT_input_paths(wildcards.decay, 'MC',   'train'),
+        data_test = lambda wildcards: get_BDT_input_paths(wildcards.decay, 'Data', 'test'),
+        mc_test   = lambda wildcards: get_BDT_input_paths(wildcards.decay, 'MC',   'test'),
         signal_class_features = join(repo, 'configs/signal_classifier_features.yaml'),
     output:
         BDT = join(out, 'Data/signal_classifier/{decay}/bdt_model.pkl')
@@ -1030,14 +1001,20 @@ rule train_signal_classifier:
         if kernel_available():
             data = path_to_kernel(input.data)
             mc   = path_to_kernel(input.mc)
+            data_test = path_to_kernel(input.data_test)
+            mc_test   = path_to_kernel(input.mc_test)
         else:
             data = input.data
             mc   = input.mc
+            data_test = input.data_test
+            mc_test   = input.mc_test
 
         cmd = [
             'python', input.script,
             '--real_data', ' '.join(data),
             '--mc_data', ' '.join(mc),
+            '--real_data_test', ' '.join(data_test),
+            '--mc_data_test', ' '.join(mc_test),
             '--target_path', out_path,
             '--treename "DecayTree;1"',
             '--decay_type {wildcards.decay}',
@@ -1098,17 +1075,18 @@ rule event_selection: #Applies BDT signal selection and in case a bin is supplie
 
         shell(' '.join(cmd))
 
-def get_DT_input_paths():
+def get_DT_input_paths(partition = 'train'):
     all_mc_files = []
-    for decay in feat_added_mc.keys():
-        all_mc_files.extend(feat_added_mc[decay])
+    for decay in train_split_mc.keys():
+        all_mc_files.extend(train_split_mc[decay])
 
-    return [file for file in all_mc_files if file.endswith('01_1.mc.root')]
+    return [file.replace('/train/', f'/{partition}/') for file in all_mc_files if file.endswith('01_1.mc.root')]
 
 rule train_DT:
     input:
         script = join(repo, 'scripts/origin_DT_cut.py'),
         data = get_DT_input_paths(),
+        test_data = get_DT_input_paths('test'),
         settings = join(repo, 'DT_arguments/{cut_name}.txt'),
     output:
         model =        join(out, "MC/DT_outputs/{cut_name}/decision_tree_model.txt"),
@@ -1124,13 +1102,16 @@ rule train_DT:
 
         if kernel_available():
             data = path_to_kernel(input.data)
+            test_data = path_to_kernel(input.test_data)
         else:
             data = input.data
+            test_data = input.test_data
 
 
         cmd = [
             f'python {input.script}',
             f'--input_files', ' '.join(data),
+            f'--test_files', ' '.join(test_data),
             f'--target_path {target_path}',
         ]
 

@@ -75,6 +75,7 @@ if __name__ == '__main__':
     )
     
     parser.add_argument('--input_files', help='Pattern for input files', nargs='+', type=str)
+    parser.add_argument('--test_files', help='Files of the test split, used to evaluate the DT', nargs='+', type=str)
     parser.add_argument('--treename', help='Name of the tree in the root files', type=str, default='DecayTree;1')
     parser.add_argument('--target_path', help='Name of the output dir', type=str)
     parser.add_argument('--balanced', help='If classes are balanced or unbalanced', choices=('balanced', 'unbalanced'), type=str, default='balanced')
@@ -202,12 +203,13 @@ if __name__ == '__main__':
 
     print(df.columns)
 
-    for f in cfg.input_files:
-        decay = os.path.basename(os.path.dirname(f))
+    for f in cfg.input_files + cfg.test_files:
+        decay = os.path.basename(os.path.dirname(os.path.dirname(f))) # .../2_split/{decay}/{train,test}/file.root
         print(f"Reading input file: {f}", flush=True)
         with uproot.open("{}".format(f)) as _f:
             _df = _f[cfg.treename].arrays(loading_variables, library="pd")#[:100_000]  # Limit the number of rows for testing TODO REMOVE
             _df['decay'] = decay
+            _df['is_test'] = f in cfg.test_files
             #print(f'Number of tracks per file: {_df.shape[0]}', flush=True)
             df = pd.concat([df, _df], ignore_index = True)
             #print(f'Number of tracks in concatenated df {df.shape[0]}', flush=True)
@@ -445,6 +447,7 @@ if __name__ == '__main__':
 
     label_vars = ["target", "particle", "decSpec_particle"]
 
+    is_test = df['is_test'].to_numpy(dtype=bool)
     x = df[features + label_vars]
     del df
 
@@ -454,7 +457,7 @@ if __name__ == '__main__':
     print('-----------------------------------------', flush=True)
     # To get same amount of not_taggingPart
     x.drop(columns=label_vars , inplace = True)
-    X_train , x_test ,Y_train, y_test= train_test_split(x, y, test_size = 0.01, random_state=42)
+    X_train , x_test ,Y_train, y_test= x[~is_test], x[is_test], y[~is_test], y[is_test]
     del x, y
     print(type(X_train))
     # Drop 'Other' particles from training dataset
