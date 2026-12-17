@@ -277,35 +277,10 @@ if __name__ == '__main__':
     abs_id_map = {'Bs2DsPi': 531, 'Bd2JpsiKst': 511, 'Bu2JpsiK': 521, 'Bd2DmPi': 511, 'Bs2JpsiPhi': 531}
     abs_id = abs_id_map.get(cfg.evtType)
 
-    loading_variables = get_loading_vars(cfg.evtType, cfg.data_type, cfg.loading_features, cfg.signal_class_features, cfg.classic_selection_features, cfg.reference_ft_variables, cfg.daughter_kinematics)
+    loading_variables = get_loading_vars(cfg.evtType, cfg.data_type, cfg.loading_features, cfg.signal_class_features, cfg.classic_selection_features)
 
-    #Temporary Changes for AP testing
-    loading_variables += [
-        'B_Tr_T_CommonHits',
-
-
-        'B_Tr_T_InEcal',
-        'B_Tr_T_ElectronShowerEoP',
-        'B_Tr_T_ElectronShowerDLL',
-        'B_Tr_T_ElectronHypoEoP',
-        'B_Tr_T_HcalPIDe',
-        'B_Tr_T_BremPIDe',
-        'B_Tr_T_RichDLLe',
-        'B_Tr_T_RichDLLmu',
-        'B_Tr_T_RichDLLk',
-        'B_Tr_T_RichDLLp',
-        'B_Tr_T_usedRich1Gas',
-        'B_Tr_T_usedRich2Gas',
-        'B_Tr_T_InMuon',
-        'B_Tr_T_LogMuonChi2',
-        'B_Tr_T_MuonCatBoost',
-        'B_Tr_T_EcalPIDmu',
-        'B_Tr_T_HcalPIDmu',
-        'B_Tr_T_RichDLLbt',
-        'B_Tr_T_EcalPIDe',
-        'B_Tr_T_InHcal',
-        'B_Tr_T_HcalEoP',
-    ]
+    # Drop duplicates while preserving order
+    loading_variables = list(OrderedDict.fromkeys(loading_variables))
 
 
     print(f'Loading variables: {loading_variables}')
