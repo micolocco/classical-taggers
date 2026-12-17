@@ -53,7 +53,7 @@ if __name__ == "__main__":
         daughter_kinematics = yaml.safe_load(f)
         kinematics = daughter_kinematics[args.decayType]
 
-    tagger_features = [f'{args.tagger}_Eta', f'{args.tagger}_TagDec', f'{args.tagger}_OMEGA', f'{args.tagger}_CDEC', ]
+    tagger_features = [f'{args.tagger}_Eta', f'{args.tagger}_TagDec',]# f'{args.tagger}_OMEGA', f'{args.tagger}_CDEC', ]
 
     df = read_files_and_apply_selection(args.input_files, kinematics + tagger_features)
 
@@ -77,6 +77,16 @@ if __name__ == "__main__":
     # Reserve the final momentum-difference bin for the upper 5% of values.
     # Eta continues to use its normal 25 bins.
     momentum_diff = df['min_track_daughter_diff'].to_numpy()
+
+    # momentum_soft_start = np.quantile(momentum_diff, 0.01)
+    # momentum_soft_end = np.quantile(momentum_diff, 0.99)
+    # lower = np.floor(np.log10(momentum_soft_start))
+    # upper =  np.ceil(np.log10(momentum_soft_end))
+    # momentum_bin_edges = np.logspace(lower, upper, 10, base=10)
+        
+
+    # histogram_bins = [20, momentum_bin_edges]
+
     momentum_overflow_start = np.quantile(momentum_diff, 0.95)
     momentum_bin_edges = np.concatenate((
         np.linspace(momentum_diff.min(), momentum_overflow_start, 15),
@@ -103,6 +113,7 @@ if __name__ == "__main__":
         shading='auto',
     )
     fig.colorbar(hist, ax=ax, label=r'Counts normalized per $\eta$ bin')
+    # ax.set_yscale('log')
     mark_momentum_overflow_bin(ax, momentum_overflow_start)
 
     ax.set_xlabel(rf"{args.tagger} $\eta$")
@@ -120,6 +131,7 @@ if __name__ == "__main__":
         norm=LogNorm(),
     )
     fig.colorbar(hist, ax=ax, label=r'Counts normalized per $\eta$ bin')
+    # ax.set_yscale('log')
     mark_momentum_overflow_bin(ax, momentum_overflow_start)
 
 
